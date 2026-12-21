@@ -4,6 +4,82 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.13.5] — 2026-12-20 — cyrius 6.7.24: reads and writes several times faster, sankoch's new names
+
+A toolchain and dependency refresh, taken now because thoth is moving to cyrius 6.7.24 and vendors `dist/sit-read.cyr`. cyrius goes from 6.7.18 to 6.7.24, the last 6.7, and cmdit from 1.5.0 to 1.5.1. sankoch 2.9.0 renamed its error codes, so sit names five of them differently. Nothing else in sit's code changed: no on-disk change, no wire change, no new surface. All six of sit's open upstream asks arrive with it.
+
+### Breaking, for a consumer of the bundles
+
+- **`dist/sit.cyr` and `dist/sit-read.cyr` need sankoch 2.9.0 or later**, so cyrius 6.7.19 or later. They name `SANKOCH_ERR_OUTPUT_LIMIT` and `SANKOCH_ERR_BUFFER_TOO_SMALL`, which an older stdlib does not define. A consumer that vendors its own sankoch (thoth, `sankoch-zlib.cyr`) moves that copy too.
+- **`mmap` is no longer in either `.deps`** or in the bundles' include block: `lib/io.cyr` includes `lib/mmap.cyr` since cyrius 6.7.19. Listing it still does no harm.
+
+No sit symbol was added, removed or renamed.
+
+### Changed
+
+- **cyrius 6.7.18 → 6.7.24.** The folded layers:
+
+  | layer | 6.7.18 | 6.7.24 |
+  |---|---|---|
+  | sankoch | 2.8.9 | 2.10.2 |
+  | patra | 1.16.6 | 1.17.3 |
+  | sigil | 3.13.15 | 3.14.9 |
+  | sandhi | 1.13.7 | 1.14.10 |
+  | bayan | 1.11.1 | 1.11.7 |
+  | sakshi | 2.5.10 | 2.7.1 |
+- **cmdit 1.5.0 → 1.5.1.** Nothing sit prints changes. In a checkout that built an earlier version, delete `cyrius.lock` (untracked) and `lib/unicode/` before the first build: `cyrius deps` keeps cmdit's old commit pin and refuses files the new pin no longer vendors.
+- **sankoch's error codes by their new names**, in `_obj_fail_inflate`, `obj_inflate_fl` and `_db_object_inflate_reuse`. No value, sign or meaning moved (see *Verified*).
+- **A new `objects.patra` or `index.patra` is owner-only (0600).** patra 1.17.0 creates a database so; it was 0644 under the umask. An existing one keeps its mode, except `objects.patra` when `sit gc` rewrites it. Another account could never use a 0644 store through sit, which opens it read-write, so what changes is copying: a backup or `cp -r` of `.sit` run as another user now needs a `chmod` first. Refs, logs and packs are as before.
+- **Plain-HTTP `sit serve`**, through sandhi 1.14:
+  - a chunked request body is read, where it was refused with 501. The `--tls` loop, sit's own, still refuses one;
+  - a malformed `Host`, and a transfer coding that cannot be framed, are answered 400 (they were served, and 501);
+  - a peer that connects and sends nothing is dropped after 30 s. It held the server, which takes one connection at a time, for 60.
+- **`http://010.0.0.1/` is refused** as a remote. A leading zero in an IPv4 literal was read as decimal, where other parsers read octal.
+
+### Fixed — through the dependencies
+
+- **`owl` and `ssh` no longer inherit the open stores (P7).** Every patra descriptor is close-on-exec. The `owl` that 1.13.4's `sit owl-file` starts holds `objects.patra` open read-write; 1.13.5's does not.
+- **A page that cannot be written fails its statement (L12)**, and opening a store keeps no memory (S5, patra's part): patra 1.17.0.
+- **A `DELETE` or `UPDATE` by path uses the index, and a transaction logs only pages that existed before it**: patra 1.17.1. [Architecture 009](docs/architecture/009-patra-delete-scans-wal-syncs-per-page.md) has both measured.
+
+### Security — through the toolchain
+
+- **Ed25519 signing and key generation no longer branch on secrets**, and a private-key PEM is decoded without secret-indexed tables (sigil 3.14.1). `sit commit -S`, `sit tag -s` and `sit key generate` use the first, and `sit serve --tls` with a PEM key the second.
+- **X.509 path building has a work limit** (CYRIUS-2026-0052), and refuses a CA without keyCertSign, a CA-flagged leaf, a repeated extension and an RSA key under 1,024 bits. Only `http.sslVerify` (opt-in) builds a path.
+
+### Performance
+
+CPU time of the whole command, minimum of alternating runs. Both are DCE builds, on the same day and host (load 3 to 6 on 16 cores). The files are cyrius's tree, 4,454 of them. Snapshot: [`docs/benchmarks/2026-12-20-v1.13.5.md`](docs/benchmarks/2026-12-20-v1.13.5.md).
+
+| | 1.13.4 | 1.13.5 | |
+|---|---:|---:|---:|
+| `status`, git repository, clean | 3,287 ms | 699 ms | 4.7× |
+| `diff`, git repository, 36 changes | 3,390 ms | 726 ms | 4.7× |
+| `log --oneline`, git repository, 3,527 lines | 243 ms | 60 ms | 4.1× |
+| `status`, sit repository | 594 ms | 192 ms | 3.1× |
+| `fsck`, sit repository | 8,123 ms | 1,486 ms | 5.5× |
+| `add .`, all new | 8,035 ms | 2,889 ms | 2.8× |
+| `add` of one 1 MiB text file | 154 ms | 71 ms | 2.2× |
+| `clone` (file://) | 11,718 ms | 2,006 ms | 5.8× |
+| `gc` | 18,166 ms | 5,685 ms | 3.2× |
+
+- **A clone's wall time fell from 47 s to 2.2 s on the SSD**: the transaction that stores its objects synced once per page.
+- **The DCE binary is 1,238,272 bytes** (2,321,088 at 1.13.4). Zero-initialised globals are no longer in the file, and dead globals and strings are dropped.
+
+### Verified
+
+- **The codes.** 9,120 zlib streams through both sankochs: valid, damaged, cut, with bytes after them, and past the buffer, the ratio and the 16 MiB ceiling. Every return code is the same, and so is every byte left in the buffer. sit reads the header of an object that did not fit out of those bytes. The new `test_1135_inflate_codes` holds a short buffer, an object past 16 MiB and a damaged one to their own reports, and passes on 1.13.4 as well.
+- **The compressed bytes are not the same as 1.13.4's.** Over four kinds of input at 14 sizes across the 1 MiB block boundary, levels 1 and 6, a stream is 0 to 5% smaller and never more than 0.01% larger. Object ids do not depend on it. Pack names do.
+- **Each build reads what the other wrote**: a 4,454-file, three-commit repository written by each, loose and packed by the other, with the same tree ids and a clean `fsck`. Commits signed by each verify under the other. Each clones from and pushes to the other's `sit serve`.
+- **The same output on real repositories.** 18 commands, refusals included (`status`, `diff`, `log` in four forms, `show`, `blame` and `fsck` among them), on copies of cyrius, sit, thoth, vidya, sankoch and sigil, clean and with 36 changes, and on the four sit repositories: 288 of 288 identical. So are, dates and commit ids aside, a 310-byte path, a read-only store, an unreadable one, and damaged and truncated ones.
+- **Unit 926** (900 at 1.13.4), **integration 1,243, fuzz 29 harnesses**, plain and under `CYRIUS_POISON`, with identical poison A/B output. Lint, vet and `cyrius deps --verify` are clean. CI's smokes pass, http, https and signed commits included; its ssh one was not run here.
+- **Builds:** x86_64, aarch64 and `--agnos`, DCE included. Under qemu the aarch64 build passes the 926 unit assertions, and its `status`, `diff`, `log`, `show` and `fsck` match x86_64's. The AGNOS build was not run.
+- **Downstream:** scratch copies of owl and thoth, moved to cyrius 6.7.24, build against the new read bundle with the same three placeholder warnings as before. owl's 7 unit tests pass.
+
+### Docs
+
+- The roadmap drops the six upstream asks and 1.15.2, which waited for sankoch's match-finder. The 1.13.x closeout moves to 1.13.6 and takes two older defects found here: `sit fsck` calls a store it cannot open sound, and `sit gc` resets `objects.patra`'s mode.
+
 ## [1.13.4] — 2026-11-11 — what the 1.12.2 audit left partly fixed
 
 A security patch. It closes the four findings [the 1.12.2 audit](docs/audit/2026-10-20-1.12.2-audit.md) left partly fixed or deferred (S3, X2c, L5, and sit's part of S5), and records a decision on the roadmap's fifth 1.13.4 item. Nothing changes in the on-disk format, the wire protocol's requests or the public API. The toolchain stays at cyrius 6.7.18. [The audit note](docs/audit/2026-11-11-1.13.4-audit.md) has the review, and [architecture 010](docs/architecture/010-repos-requests-pinned-to-descriptors.md) the one non-obvious constraint the S3 fix adds.

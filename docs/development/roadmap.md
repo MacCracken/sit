@@ -26,7 +26,12 @@ Each item ships under the usual test / fuzz / poison / bench gates.
 
 Gaps every git user hits on day one, verified at 1.12.0. 1.13.0 shipped the syntax (revisions, path-limited log, directory adds); the patches finish the arc.
 
-### 1.13.5 — closeout P(-1) over 1.13.x
+### 1.13.6 — closeout P(-1) over 1.13.x
+
+With it, two defects found while comparing 1.13.5 with 1.13.4, both older than either:
+
+- **A store this user cannot write cannot be read, and `fsck` calls it sound.** patra opens a database read-write only, so on a read-only copy (`chmod -R a-w .sit`), or as another account, `sit status` prints patra's error, reports the tree unreadable and exits 0, `log` fails, and `sit fsck` prints `checked 0 objects, 0 bad` and exits 0. `fsck` must fail when it cannot open the store. Reading one needs a read-only open in patra: an ask to file there.
+- **`sit gc` resets the mode of `objects.patra`.** The compacted store is a new file, so a mode an administrator gave the old one (0660, a store a group writes) is lost: 0644 under the umask through 1.13.4, 0600 since patra 1.17.0. Give it the replaced file's bits, as `_replace_open` does.
 
 ---
 
@@ -69,11 +74,7 @@ Also from the 1.12.2 audit:
 - **The delta base cache and the depth limit (P10).** A cache hit ends a chain walk, so past 4,095 links whether an object reads depends on what is cached: `fsck`'s reads in id order passed a chain a fresh `cat-file` refused. Keep each cached entry's depth and refuse when it plus the remaining links passes the limit. Only invalid packs reach it.
 - **A store of one object per pack (P6, rest).** 1.12.2 asks the pack that answered last first. That does nothing for N objects in N packs, which is still N² index lookups (8,400 in 20 s). gc never writes such a store, but a file:// remote can serve one: cap the packs read per store, or index them together.
 
-### 1.15.2 — consume sankoch's match-finder
-
-When cyrius folds sankoch 2.9.1 (the DEFLATE match-finder, `add-1MB`'s floor; see *Upstream asks*), bump the pin. Wipe `lib/` first. sankoch's contract for that rewrite is byte-identical output, and sit's object ids do not depend on it, but pack names and transfer bytes do. So check it as 1.12.3 did: `zlib_compress` output under both pins, across inputs that cross the 1 MiB block boundary, and each build reading the other's objects, loose and packed. Then measure `add-1MB` against the previous pin. If the fold lands earlier, this takes the next patch on whichever arc is open.
-
-### 1.15.3 — closeout P(-1) over 1.15.x
+### 1.15.2 — closeout P(-1) over 1.15.x
 
 ---
 
@@ -166,12 +167,7 @@ Wanted, but each waits for a consumer or a decision before it takes an arc.
 
 Blocked on another repo. Per [CLAUDE.md](../../CLAUDE.md), each belongs on the **target repo's** roadmap; each entry says whether it is there.
 
-- **sankoch — DEFLATE match-finder throughput.** Targets the `add-1MB` `zlib_compress` floor (~100 ms, about 6× git and the largest single cost in `sit add`). **On sankoch's roadmap** as its 2.9.1 item (checked at 2.8.9); it reaches sit with the cyrius release that folds that sankoch (1.15.2, above).
-- **patra — `page_write`'s return is ignored inside statements (L12).** `tbl_insert`, `tbl_delete`, `btree_insert` and `_bt_push_up` discard it, so in autocommit a page that never reached the disk is reported as `PATRA_OK` (reproduced with `RLIMIT_FSIZE` standing in for EIO / ENOSPC: `sit add` printed "added" and staged nothing). Inside a transaction the failure is reported, which is why sit writes the index only in transactions. **On patra's own roadmap** (its "Open — patra's own" list, found there at 1.16.2).
-- **patra — `patra_open` keeps its WAL path on the bump heap (S5, patra's part).** Each open keeps the path's length plus 5 bytes, which `patra_close` cannot return: 136 B per open for a 124-byte path, measured on the 1.16.5 fold. It is patra's own 2026-08-18 security review's S3 hygiene item, which was never tracked. **Filed on patra** as `docs/development/issues/2026-10-20-patra-open-keeps-its-wal-path.md`, indexed in its roadmap's open backlog (2026-10-20, checked at 1.16.6). sit's own part of S5 (`patra_init` once per process) shipped in 1.13.4.
-- **patra — `DELETE` / `UPDATE … WHERE <indexed column> = <value>` scan the table.** `tbl_delete` walks every data page; the B-tree is maintained but not used to find the rows (its `SELECT` uses it). 4,000 single-row deletes over 4,000 rows: 2,084 ms, against 108 ms for the same `SELECT`s. sit batches its deletes 24 to a statement (`index_stage`, 1.13.0), so this bounds it rather than blocks it: an add of 10,000 modified files still spends seconds deleting. [Architecture 009](../architecture/009-patra-delete-scans-wal-syncs-per-page.md). **Filed on patra** as `docs/development/requests/2026-10-30-sit-delete-update-by-index.md`, indexed in its roadmap's open backlog (2026-10-30, checked at 1.16.6; its roadmap had only the related WAL-dedup and index-page reclamation items).
-- **patra — a transaction's WAL syncs once per page it touches.** `wal_log_page` `fdatasync`s every before-image as it writes it, a freshly allocated page's included, so a transaction costs about one sync per page: 10,000 index rows (1,660 pages of 256-byte `STR` columns) took 3.6 s of a 7.8 s `sit add .` on an SSD (git: 0.6 s). A transaction whose before-images are synced together, before the first data page reaches the disk, would make it one sync. [Architecture 009](../architecture/009-patra-delete-scans-wal-syncs-per-page.md). **Filed on patra** as `docs/development/requests/2026-10-30-sit-transaction-syncs-per-page.md`, indexed in its roadmap's open backlog (2026-10-30, checked at 1.16.6). It also meets the trigger of patra's deferred "WAL dedup scan is O(n²)" item.
-- **patra — open its files `O_CLOEXEC` (P7).** No patra open passes it, so children sit spawns (owl, ssh) inherit `objects.patra` read-write: `0500002` in their `/proc/self/fdinfo`, on the 1.12.2 build. **Filed on patra** as `docs/development/issues/2026-10-20-patra-descriptors-not-close-on-exec.md` (2026-10-20, checked at 1.16.6).
+None open. The six that stood here reached sit with cyrius 6.7.24 (1.13.5).
 
 ## On hold — keep sandhi
 

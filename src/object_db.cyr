@@ -143,8 +143,8 @@ fn obj_fail_note(why, size) {
 
 # An inflate's negative result, recorded: over a ceiling, or not a stream.
 fn _obj_fail_inflate(rc, size) {
-    if (rc == 0 - ERR_OUTPUT_LIMIT) { return obj_fail_note(OBJ_TOO_BIG, size); }
-    if (rc == 0 - ERR_BUFFER_TOO_SMALL) { return obj_fail_note(OBJ_TOO_BIG, size); }
+    if (rc == 0 - SANKOCH_ERR_OUTPUT_LIMIT) { return obj_fail_note(OBJ_TOO_BIG, size); }
+    if (rc == 0 - SANKOCH_ERR_BUFFER_TOO_SMALL) { return obj_fail_note(OBJ_TOO_BIG, size); }
     return obj_fail_note(OBJ_CORRUPT, 0 - 1);
 }
 
@@ -170,7 +170,7 @@ fn obj_inflate_fl(compressed, clen, out24) {
     # Stale freelist bytes must not read as a header the inflate never wrote.
     store64(buf, 0); store64(buf + 8, 0); store64(buf + 16, 0); store64(buf + 24, 0);
     var dlen = zlib_decompress_with_ratio_cap(compressed, clen, buf, dec_cap, SIT_MAX_INFLATE_RATIO);
-    if (dlen == 0 - ERR_BUFFER_TOO_SMALL) {
+    if (dlen == 0 - SANKOCH_ERR_BUFFER_TOO_SMALL) {
         if (dec_cap < _OBJ_INFLATE_MAX) {
             # The output is written in order, so the header is in `buf`.
             var want = obj_frame_total(buf, 32);

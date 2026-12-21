@@ -428,10 +428,10 @@ fn _add_read(path, out16) {
     return 0;
 }
 
-# v1.4.6 — index on entries(path). It was meant to make _index_delete_row's
-# `DELETE ... WHERE path = ?` targeted; patra's SELECT uses it, but its DELETE
-# and UPDATE scan the table regardless (architecture 009), which is why
-# index_stage batches its deletes (1.13.0).
+# v1.4.6 — index on entries(path). It makes _index_delete_row's
+# `DELETE ... WHERE path = ?` targeted since patra 1.17.1 (sit 1.13.5); before,
+# only a SELECT used it and a DELETE or UPDATE scanned the table (architecture
+# 009), which is why index_stage batches its deletes (1.13.0).
 #
 # Same one-shot shape as _ensure_object_index (object_db.cyr): CREATE INDEX
 # rebuilds the tree over every existing row, so it must run once, not per
@@ -715,10 +715,10 @@ fn index_upsert_many(hexes, paths) {
 # index_upsert_many, also unstaging every path in `removed` (a vec, or 0) in the
 # same transaction (1.13.0: `sit add <dir>` takes a deleted file's removal).
 #
-# 1.13.0: batched. patra answers `DELETE … WHERE path = '…'` by scanning the
-# table, path index or not (its SELECT uses the index), so a delete per path
-# made staging N files into an N-entry index O(N²): 4,000 new files spent 3 s
-# of a 3.8 s add here. Past _INDEX_DEL_BATCH paths the index is read once; a
+# 1.13.0: batched. patra answered `DELETE … WHERE path = '…'` by scanning the
+# table, path index or not (until its 1.17.1), so a delete per path made
+# staging N files into an N-entry index O(N²): 4,000 new files spent 3 s of a
+# 3.8 s add here. Past _INDEX_DEL_BATCH paths the index is read once; a
 # path already staged at the same id is left alone, a new one is only inserted,
 # and the rows that do go are deleted _INDEX_DEL_BATCH to a statement,
 # OR-joined (patra takes 32 conditions and 128 tokens to one). Up to that many,

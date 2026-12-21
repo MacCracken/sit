@@ -1,5 +1,6 @@
 # 009 — patra's `DELETE` and `UPDATE` scan the table, and a transaction syncs per page
 
+**Status**: **constraints 1 and 2 are lifted at patra 1.17.1 (cyrius 6.7.19 and later; sit 1.13.5).** `DELETE` and `UPDATE` find their rows through the index for one `=`, a range, or an `OR` of `=`, and a page the transaction itself adds is not logged. What sit does about them, below, is still correct and is unchanged. Constraint 3 was not measured again. Kept, unrenumbered, as the record of why `index_stage` batches its deletes and `sit add` writes objects in BATCH mode.
 **Applies to**: every write to `.sit/index.patra` (`index_stage`, `rewrite_index`, `rm`, `mv`), and any batch of writes in one patra transaction. Measured on the patra 1.16.6 fold (cyrius 6.7.18), 2026-10-30.
 
 ## The constraints
@@ -30,6 +31,15 @@
 - The index is never cleared and rewritten wholesale: that is constraint 3.
 - `sit add`'s objects are written in patra's BATCH mode, not in a transaction: that is constraint 2 ([ADR 0018](../adr/0018-object-writes-in-batches.md)). The index stays one transaction, so an add lands whole, and pays constraint 2 for it.
 
-## When this changes
+## At patra 1.17.3 (cyrius 6.7.24)
 
-Both 1 and 2 are filed on patra as consumer requests (`docs/development/requests/2026-10-30-sit-delete-update-by-index.md` and `…-sit-transaction-syncs-per-page.md`), and listed under sit's roadmap's upstream asks. When patra's `DELETE` uses the index, the `OR` batching is no longer needed, though it is still correct. When its WAL syncs once per transaction rather than per page, a large add's index update falls from seconds toward one sync.
+Both requests sit filed shipped in patra 1.17.1. The same table shape at both pins, 2026-12-20, one statement per row in one transaction:
+
+| 4,000 rows | patra 1.16.6 | patra 1.17.3 |
+|---|---:|---:|
+| `DELETE … WHERE path = '…'`, on tmpfs | 2,163 ms | 177 ms |
+| the same, first 1,000 / last 1,000 of them | 884 / 172 ms | 46 / 43 ms |
+| `SELECT … WHERE path = '…'` | 126 ms | 45 ms |
+| 10,000 `INSERT`s, on the SSD (ext4) | 3,516 ms | 178 ms |
+
+A delete's cost no longer follows the size of the table. An existing page is still logged and synced once per transaction, so on the disk the 4,000 deletes took 1.7 s against 3.7 s, nearly all of it `fdatasync` on a shared host.

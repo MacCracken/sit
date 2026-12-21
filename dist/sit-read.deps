@@ -7,7 +7,6 @@ fs
 freelist
 chrono
 hashmap
-mmap
 sigil
 process
 syscalls

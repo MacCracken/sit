@@ -1209,7 +1209,7 @@ fn _db_object_inflate_reuse(db, hex, cell, out16) {
     var dec_cap = clen * 4;
     if (dec_cap < 4096) { dec_cap = 4096; }
     if (dec_cap > 16 * 1024 * 1024) { dec_cap = 16 * 1024 * 1024; }
-    var dlen = 0 - ERR_BUFFER_TOO_SMALL;
+    var dlen = 0 - SANKOCH_ERR_BUFFER_TOO_SMALL;
     var tries = 0;
     while (tries < 2) {
         if (load64(cell + 8) < dec_cap) {
@@ -1224,7 +1224,7 @@ fn _db_object_inflate_reuse(db, hex, cell, out16) {
             dlen = zlib_decompress_with_ratio_cap(compressed, clen, cb, load64(cell + 8),
               SIT_MAX_INFLATE_RATIO);
             tries = tries + 1;
-            if (dlen == 0 - ERR_BUFFER_TOO_SMALL) {
+            if (dlen == 0 - SANKOCH_ERR_BUFFER_TOO_SMALL) {
                 if (dec_cap < 16 * 1024 * 1024) {
                     # 1.7.6 (R10): size the retry from the object's header, as
                     # obj_inflate_fl does, rather than growing the cell to 16 MiB.

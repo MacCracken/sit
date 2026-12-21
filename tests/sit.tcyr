@@ -2886,6 +2886,91 @@ fn test_1130_revisions() {
     return 0;
 }
 
+# A framed blob whose content is `n` bytes of a repeating pattern, compressed:
+# {compressed, clen} at out16. `step` varies how well it packs.
+fn _1135_blob(n, step, out16) {
+    var raw = alloc_or_die(n + 32);
+    memcpy(raw, "blob ", 5);
+    var h = 5 + write_decimal(raw + 5, n);
+    store8(raw + h, 0);
+    h = h + 1;
+    var i = 0;
+    while (i < n) { store8(raw + h + i, ((i / step) * 7 + (i & 3)) & 0xFF); i = i + 1; }
+    var cap = n + 64 + n / 10;
+    var cbuf = alloc_or_die(cap);
+    store64(out16, cbuf);
+    store64(out16 + 8, zlib_compress(raw, h + n, cbuf, cap));
+    return raw;
+}
+
+# 1.13.5: what sit reads into sankoch's return codes, against the decoder itself:
+# a short buffer, an object past the ceiling and a damaged one each still say so.
+fn test_1135_inflate_codes() {
+    test_group("1.13.5 inflate codes: short buffer, too big, corrupt");
+    var z[16];
+    var o[24];
+    # A short buffer is its own code, and holds the first bytes of the output in
+    # order: the retry is sized from the object header they carry.
+    var raw = _1135_blob(200000, 400, &z);
+    var zp = load64(&z);
+    var zl = load64(&z + 8);
+    assert(zl * 4 < 200000, "the fixture packs past 4:1");
+    var buf = alloc_or_die(4096);
+    memset(buf, 0xAA, 4096);
+    assert_eq(zlib_decompress_with_ratio_cap(zp, zl, buf, 1000, SIT_MAX_INFLATE_RATIO),
+      0 - SANKOCH_ERR_BUFFER_TOO_SMALL, "short buffer");
+    assert_eq(memeq(buf, raw, 700), 1, "written in order up to the symbol that did not fit");
+    assert_eq(load8(buf + 1000) & 0xFF, 0xAA, "and nothing past it");
+    assert_eq(_obj_frame_size(buf, 32), 200000, "the header reads out of it");
+    var tiny[32];
+    memset(&tiny, 0, 32);
+    assert_eq(zlib_decompress_with_ratio_cap(zp, zl, &tiny, 32, SIT_MAX_INFLATE_RATIO),
+      0 - SANKOCH_ERR_BUFFER_TOO_SMALL, "32 bytes, a delta header's buffer");
+    assert_eq(memeq(&tiny, raw, 12), 1, "still hold the first of the output");
+    obj_fail_clear();
+    assert_eq(obj_inflate_fl(zp, zl, &o), 0, "obj_inflate_fl retries with the declared size");
+    assert_eq(load64(&o + 8) - load64(&o + 16), 200000, "and returns all of it");
+    assert_eq(memeq(load64(&o), raw, load64(&o + 8)), 1, "the same bytes");
+    assert_eq(_obj_fail, 0, "a short first buffer is not a failure");
+    fl_free(load64(&o));
+
+    # Damaged: a flipped byte in the middle, a wrong checksum, a cut stream.
+    var mid = zp + zl / 2;
+    var keep = load8(mid);
+    store8(mid, keep ^ 0x55);
+    obj_fail_clear();
+    assert_eq(obj_inflate_fl(zp, zl, &o), 0 - 3, "a damaged stream");
+    assert_eq(_obj_fail, OBJ_CORRUPT, "is corrupt");
+    store8(mid, keep);
+    var last = zp + zl - 1;
+    store8(last, load8(last) ^ 1);
+    obj_fail_clear();
+    assert_eq(obj_inflate_fl(zp, zl, &o), 0 - 3, "a wrong checksum");
+    assert_eq(_obj_fail, OBJ_CORRUPT, "is corrupt");
+    store8(last, load8(last) ^ 1);
+    obj_fail_clear();
+    assert_eq(obj_inflate_fl(zp, zl - 9, &o), 0 - 3, "a cut stream");
+    assert_eq(_obj_fail, OBJ_CORRUPT, "is corrupt");
+    obj_fail_clear();
+    assert_eq(obj_inflate_fl("not zlib at all", 15, &o), 0 - 3, "no stream at all");
+    assert_eq(_obj_fail, OBJ_CORRUPT, "is corrupt");
+
+    # Past 16 MiB: refused as too big, with the size its header declares.
+    _1135_blob(16777300, 4096, &z);
+    obj_fail_clear();
+    assert_eq(obj_inflate_fl(load64(&z), load64(&z + 8), &o), 0 - 3, "a blob past 16 MiB");
+    assert_eq(_obj_fail, OBJ_TOO_BIG, "is too big, not corrupt");
+    assert_eq(_obj_fail_size, 16777300, "and its size is known");
+    var ol[8];
+    obj_fail_clear();
+    assert_eq(_pack_inflate(load64(&z), load64(&z + 8), 0, 16777312, &ol), 0, "the same in a pack");
+    assert_eq(_obj_fail, OBJ_TOO_BIG, "is too big there");
+    obj_fail_clear();
+    assert_eq(_pack_inflate(zp, zl, 0, 100, &ol), 0, "a pack entry longer than it declares");
+    assert_eq(_obj_fail, OBJ_TOO_BIG, "overruns its buffer, as before");
+    return 0;
+}
+
 fn main() {
     alloc_init();
     test_sigil_hash_known_answer();
@@ -2939,6 +3024,7 @@ fn main() {
     test_1132_obj_fail();
     test_1134_hardening();
     test_1134_repos();
+    test_1135_inflate_codes();
     return assert_summary();
 }
 

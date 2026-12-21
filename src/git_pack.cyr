@@ -145,7 +145,7 @@ fn _dbc_put(pdata, off, buf, len, type) {
 # 2.5.10 that ceiling covers stored (uncompressed) blocks too — the one loophole
 # that previously let a >16 MiB object through. So a pack object larger than
 # 16 MiB now fails closed at the `zlib_decompress` calls below with
-# -ERR_OUTPUT_LIMIT rather than reaching this bound. That is a clean read
+# -SANKOCH_ERR_OUTPUT_LIMIT rather than reaching this bound. That is a clean read
 # failure, never corruption, and huffman-coded blocks over 16 MiB already
 # behaved this way. Kept at 256 MiB as the pre-allocation sanity gate it was
 # written to be; the effective object ceiling is sankoch's 16 MiB.
